@@ -1,0 +1,85 @@
+name: account-opening
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+x-python-health: &python-health
+  test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+  interval: 5s
+  timeout: 3s
+  retries: 10
+
+x-stub: &stub
+  <<: *hardening
+  image: downstream-stub:local
+  build: ../../app/downstream-stub
+  healthcheck: *python-health
+
+services:
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+    command: azurite --queueHost 0.0.0.0 --tableHost 0.0.0.0 --blobHost 0.0.0.0 --location /data --skipApiVersionCheck
+    volumes: [azurite-data:/data]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(10002,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  account-api:
+    <<: *hardening
+    image: account-api:local
+    build: ../../app/api
+    environment:
+      STORAGE_CONNECTION_STRING: ${STORAGE_CONNECTION_STRING:?copy .env.example to .env first}
+      CREATE_STORAGE: "true"
+    depends_on:
+      azurite: { condition: service_healthy }
+    healthcheck:
+      <<: *python-health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"]
+
+  account-dispatcher:
+    <<: *hardening
+    image: account-dispatcher:local
+    build: ../../app/dispatcher
+    environment:
+      STORAGE_CONNECTION_STRING: ${STORAGE_CONNECTION_STRING:?copy .env.example to .env first}
+      URL_KYC: http://kyc:8000
+      URL_CORE_BANKING: http://core-banking:8000
+      URL_CRM: http://crm:8000
+    depends_on:
+      account-api: { condition: service_healthy }
+    healthcheck:
+      # Healthy only if every delivery thread checked in during the last 60 seconds
+      test: ["CMD", "python", "-c", "import os,time; assert all(time.time()-os.path.getmtime(f'/tmp/heartbeat-{t}')<60 for t in ('kyc','core-banking','crm'))"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  kyc:
+    <<: *stub
+    environment: { SYSTEM_NAME: kyc }
+
+  core-banking:
+    <<: *stub
+    environment: { SYSTEM_NAME: core-banking }
+
+  crm:
+    <<: *stub
+    environment: { SYSTEM_NAME: crm }
+
+  account-web:
+    <<: *hardening
+    image: account-web:local
+    build: ../../app/web
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      account-api: { condition: service_healthy }
+
+volumes:
+  azurite-data:

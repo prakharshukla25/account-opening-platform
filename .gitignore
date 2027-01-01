@@ -1,0 +1,13 @@
+# Secrets and local settings
+.env
+*.pem
+
+# Terraform state and plans can hold secrets in plain text
+.terraform/
+*.tfstate*
+*.tfplan
+
+# Python
+__pycache__/
+.pytest_cache/
+.venv/

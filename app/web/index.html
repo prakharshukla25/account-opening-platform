@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Account opening (lab)</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 3rem auto; padding: 0 1rem; }
+    label { display: block; margin: 1rem 0; }
+    input, select, button { font: inherit; width: 100%; padding: .5rem; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <h1>Open an account</h1>
+  <p>Practice project. Do not enter real personal details.</p>
+  <form id="form">
+    <label>Full name <input name="full_name" value="Test Customer" required minlength="2"></label>
+    <label>Email <input name="email" type="email" value="test@example.com" required></label>
+    <label>Account type
+      <select name="account_type"><option>savings</option><option>current</option></select>
+    </label>
+    <button>Submit application</button>
+  </form>
+  <pre id="result" role="status"></pre>
+  <script>
+    const result = document.getElementById("result");
+    document.getElementById("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        const res = await fetch("/api/applications", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(Object.fromEntries(new FormData(event.target))),
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const { applicationId } = await res.json();
+        for (let i = 0; i < 60; i++) {
+          const app = await (await fetch("/api/applications/" + applicationId)).json();
+          result.textContent = JSON.stringify(app, null, 2);
+          if (app.status !== "PROCESSING") break;
+          await new Promise((done) => setTimeout(done, 2000));
+        }
+      } catch (error) {
+        result.textContent = "Submission failed: " + error.message;
+      }
+    });
+  </script>
+</body>
+</html>
